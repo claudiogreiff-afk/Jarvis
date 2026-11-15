@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Jarvis</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Custom Titlebar -->
+  <div id="titlebar">
+    <div id="titlebar-drag">
+      <span id="titlebar-icon">J</span>
+      <span>Jarvis</span>
+    </div>
+    <div id="titlebar-buttons">
+      <button onclick="jarvis.minimize()" class="tb-btn">&#x2013;</button>
+      <button onclick="jarvis.maximize()" class="tb-btn">&#x25A1;</button>
+      <button onclick="jarvis.close()" class="tb-btn tb-close">&#x2715;</button>
+    </div>
+  </div>
+
+  <div id="app">
+    <!-- Sidebar -->
+    <aside id="sidebar">
+      <div id="model-dropdown-wrap">
+        <select id="model-dropdown" onchange="switchModel(this.value)">
+          <optgroup label="Claude (Cloud)">
+            <option value="claude:claude-sonnet-4-6">Sonnet 4.6</option>
+            <option value="claude:claude-haiku-5-5">Haiku 5.5 (guenstig)</option>
+            <option value="claude:claude-opus-4-6">Opus 4.6 (stark)</option>
+            <option value="claude:claude-sonnet-5-5">Sonnet 5.5 (neuest)</option>
+          </optgroup>
+          <optgroup label="Ollama (Lokal)">
+            <option value="ollama:qwen3.5:4b">Qwen 3.5 4B</option>
+          </optgroup>
+        </select>
+      </div>
+      <button id="btn-new-chat" onclick="newChat()">+ Neuer Chat</button>
+      <div id="chat-history"></div>
+      <button id="btn-settings" onclick="toggleSettings()">Einstellungen</button>
+    </aside>
+
+    <!-- Main Chat -->
+    <main id="chat-area">
+      <div id="messages">
+        <div class="message assistant">
+          <div class="msg-content">Hallo! Ich bin <strong>Jarvis</strong>, dein persoenlicher KI-Assistent. Was kann ich fuer dich tun?</div>
+        </div>
+      </div>
+
+      <div id="input-area">
+        <textarea id="input" placeholder="Nachricht schreiben..." rows="1"
+          onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault();sendMessage()}"></textarea>
+        <button id="btn-send" onclick="sendMessage()">&#x27A4;</button>
+      </div>
+    </main>
+
+    <!-- Settings Panel -->
+    <div id="settings-panel" class="hidden">
+      <h2>⚙️ Einstellungen</h2>
+
+      <!-- OAuth Login Section -->
+      <div id="oauth-section">
+        <label style="margin-bottom:2px">Claude Authentifizierung</label>
+        <div id="oauth-status" style="font-size:12px;color:var(--text-dim);margin-bottom:6px">Wird geladen...</div>
+        <div style="display:flex;gap:8px">
+          <button id="btn-oauth-login" onclick="oauthLogin()" style="flex:1;padding:8px;border:none;border-radius:6px;background:var(--green);color:#000;font-weight:600;font-size:13px;cursor:pointer">Login mit Claude.ai (Abo nutzen)</button>
+          <button id="btn-oauth-logout" onclick="oauthLogout()" style="padding:8px 12px;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--text-dim);font-size:13px;cursor:pointer;display:none">Ausloggen</button>
+        </div>
+      </div>
+
+      <div style="border-top:1px solid var(--border);margin:6px 0;padding-top:8px">
+        <label style="font-size:11px;color:var(--text-dim)">Oder: API Key (separates Guthaben)</label>
+      </div>
+      <label>Anthropic API Key
+        <input type="password" id="set-apikey" placeholder="sk-ant-...">
+      </label>
+      <label>Ollama Host
+        <input type="text" id="set-ollama-host" placeholder="http://localhost:11434">
+      </label>
+      <label>Ollama Modelle (eins pro Zeile)
+        <textarea id="set-ollama-models" rows="3" placeholder="qwen3.5:4b"></textarea>
+      </label>
+      <div class="settings-buttons">
+        <button onclick="saveSettings()">Speichern</button>
+        <button onclick="toggleSettings()" class="btn-secondary">Abbrechen</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="renderer.js"></script>
+</body>
+</html>

@@ -3,4 +3,5 @@ dist/
 jarvis-oauth.json
 jarvis-config.json
 jarvis-memory.json
+jarvis-profile.json
 *.log

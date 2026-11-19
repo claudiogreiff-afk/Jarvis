@@ -5,9 +5,14 @@ const crypto = require('crypto');
 const { exec, spawn } = require('child_process');
 
 // ============================================
-// JARVIS — Blueboys persoenlicher KI-Assistent
-// Agentic Workspace (inspiriert von Granular)
+// JARVIS — Agentic Workspace
+// (inspiriert von Granular)
 // ============================================
+
+// --- User Profile (loaded from jarvis-profile.json, NOT committed to git) ---
+const PROFILE_PATH = path.join(__dirname, 'jarvis-profile.json');
+let USER_PROFILE = { name: 'User', realName: '', language: 'Deutsch', pc: '', vaultPath: '', bio: '', projects: '' };
+try { USER_PROFILE = JSON.parse(fs.readFileSync(PROFILE_PATH, 'utf8')); } catch {}
 
 // --- OAuth Constants (same as Claude Code CLI) ---
 const OAUTH = {
@@ -402,9 +407,9 @@ function initBrain() {
     fs.mkdirSync(path.join(BRAIN_PATH, cat), { recursive: true });
   }
   // Create initial profile if brain is empty
-  const profilePath = path.join(BRAIN_PATH, 'people', 'Blueboy.md');
+  const profilePath = path.join(BRAIN_PATH, 'people', `${USER_PROFILE.name}.md`);
   if (!fs.existsSync(profilePath)) {
-    fs.writeFileSync(profilePath, `# Blueboy (Claudio)\n\n- Maler / Content Creator\n- Projekte: YouTube, Schulabschluss (VA), Valorant, PC/Robotik\n- PC: Windows 11, i7-12700KF, RTX 5070\n- Vault: C:\\\\Users\\\\claud\\\\Documents\\\\Brain\\\\\n`, 'utf8');
+    fs.writeFileSync(profilePath, `# ${USER_PROFILE.name} (${USER_PROFILE.realName})\n\n- ${USER_PROFILE.bio}\n- Projekte: ${USER_PROFILE.projects}\n- PC: ${USER_PROFILE.pc}\n- Vault: ${USER_PROFILE.vaultPath}\n`, 'utf8');
   }
 }
 
@@ -481,7 +486,7 @@ function getBrainContext() {
 // ============================================
 // SYSTEM PROMPT + MESSAGE CONVERTERS
 // ============================================
-const BASE_SYSTEM = `Du bist Jarvis, der persoenliche KI-Assistent von Blueboy (Claudio). Du sprichst Deutsch (Schweizer Kontext). Du hast folgende Faehigkeiten:
+const BASE_SYSTEM = `Du bist Jarvis, der persoenliche KI-Assistent von ${USER_PROFILE.name} (${USER_PROFILE.realName}). Du sprichst ${USER_PROFILE.language}. Du hast folgende Faehigkeiten:
 - Web-Suche (DuckDuckGo)
 - URLs abrufen und lesen
 - Dateisystem (lesen, schreiben, Ordner auflisten)
@@ -493,8 +498,8 @@ const BASE_SYSTEM = `Du bist Jarvis, der persoenliche KI-Assistent von Blueboy (
 - Bilder analysieren (wenn der User ein Bild schickt)
 
 Nutze die Tools aktiv wenn noetig. Wichtige Infos ueber den User → im Brain speichern.
-Sein PC: Windows 11, i7-12700KF, RTX 5070
-Obsidian Vault: C:\\Users\\claud\\Documents\\Brain\\`;
+Sein PC: ${USER_PROFILE.pc}
+Obsidian Vault: ${USER_PROFILE.vaultPath}`;
 
 function buildSystemPrompt() {
   return BASE_SYSTEM + getMemoryContext() + getBrainContext();

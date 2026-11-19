@@ -1,11 +1,12 @@
 {
   "name": "jarvis",
-  "version": "1.0.0",
-  "description": "Jarvis — Blueboys persoenlicher KI-Assistent",
+  "version": "2.0.0",
+  "description": "Jarvis — Agentic Workspace (inspiriert von Granular)",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "dev": "electron . --dev"
+    "dev": "electron . --dev",
+    "build": "npx @electron/packager . Jarvis --platform=win32 --arch=x64 --out=dist --overwrite --icon=icon.png"
   },
   "author": "Blueboy (Claudio)",
   "license": "MIT",

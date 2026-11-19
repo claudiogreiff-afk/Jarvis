@@ -4,6 +4,11 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { exec, spawn } = require('child_process');
 
+// ============================================
+// JARVIS — Blueboys persoenlicher KI-Assistent
+// Agentic Workspace (inspiriert von Granular)
+// ============================================
+
 // --- OAuth Constants (same as Claude Code CLI) ---
 const OAUTH = {
   CLIENT_ID: '9d1c250a-e61b-44d9-88ed-5944d1962f5e',
@@ -255,10 +260,13 @@ function loadConfig() {
   } catch {
     return {
       anthropicKey: '',
+      openaiKey: '',
+      geminiKey: '',
+      deepseekKey: '',
+      grokKey: '',
       ollamaHost: 'http://localhost:11434',
-      activeModel: 'claude',
-      claudeModel: 'claude-sonnet-4-6',
-      ollamaModel: 'qwen3.5:4b'
+      activeModel: 'claude:claude-sonnet-4-6',
+      ollamaModels: 'qwen3.5:4b'
     };
   }
 }
@@ -273,9 +281,9 @@ let mainWindow;
 
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 900,
-    height: 700,
-    minWidth: 500,
+    width: 1100,
+    height: 750,
+    minWidth: 600,
     minHeight: 400,
     title: 'Jarvis',
     icon: path.join(__dirname, 'icon.png'),
@@ -310,7 +318,7 @@ async function isOllamaRunning() {
 
 async function startOllama() {
   ollamaWasRunning = await isOllamaRunning();
-  if (ollamaWasRunning) return; // already running, don't touch it
+  if (ollamaWasRunning) return;
 
   try {
     ollamaProcess = spawn('ollama', ['serve'], {
@@ -326,7 +334,7 @@ async function startOllama() {
 }
 
 function stopOllama() {
-  if (ollamaWasRunning) return; // we didn't start it, don't kill it
+  if (ollamaWasRunning) return;
   if (ollamaProcess) {
     ollamaProcess.kill();
     ollamaProcess = null;
@@ -335,6 +343,7 @@ function stopOllama() {
 
 app.whenReady().then(async () => {
   await startOllama();
+  initBrain();
   createWindow();
 });
 app.on('window-all-closed', () => {
@@ -358,7 +367,6 @@ function saveMemory(mem) {
 function addMemoryFact(fact) {
   const mem = loadMemory();
   mem.facts.push({ text: fact, date: new Date().toISOString().slice(0, 10) });
-  // Keep max 500 facts
   if (mem.facts.length > 500) mem.facts = mem.facts.slice(-500);
   saveMemory(mem);
 }
@@ -368,9 +376,8 @@ function saveConversation(title, messages) {
   mem.conversations.push({
     title,
     date: new Date().toISOString(),
-    messages: messages.slice(0, 50) // keep last 50 messages max
+    messages: messages.slice(0, 50)
   });
-  // Keep max 50 conversations
   if (mem.conversations.length > 50) mem.conversations = mem.conversations.slice(-50);
   saveMemory(mem);
 }
@@ -378,30 +385,198 @@ function saveConversation(title, messages) {
 function getMemoryContext() {
   const mem = loadMemory();
   if (mem.facts.length === 0) return '';
-  const recentFacts = mem.facts.slice(-30); // last 30 facts
-  return '\n\nDein Gedaechtnis (gespeicherte Fakten ueber den User):\n' +
+  const recentFacts = mem.facts.slice(-30);
+  return '\n\nDein Gedaechtnis (gespeicherte Fakten):\n' +
     recentFacts.map(f => `- [${f.date}] ${f.text}`).join('\n');
 }
 
-// --- IPC: Config ---
-ipcMain.handle('config:load', () => loadConfig());
-ipcMain.handle('config:save', (_, cfg) => { saveConfig(cfg); return true; });
+// ============================================
+// BRAIN — Strukturierte Wissensbasis
+// ============================================
+const BRAIN_PATH = path.join(app.getPath('userData'), 'jarvis-brain');
+const BRAIN_CATEGORIES = ['projects', 'people', 'decisions', 'goals', 'preferences', 'notes'];
 
-// --- IPC: Memory ---
-ipcMain.handle('memory:load', () => loadMemory());
-ipcMain.handle('memory:save-chat', (_, title, messages) => {
-  saveConversation(title, messages);
-  return true;
-});
+function initBrain() {
+  fs.mkdirSync(BRAIN_PATH, { recursive: true });
+  for (const cat of BRAIN_CATEGORIES) {
+    fs.mkdirSync(path.join(BRAIN_PATH, cat), { recursive: true });
+  }
+  // Create initial profile if brain is empty
+  const profilePath = path.join(BRAIN_PATH, 'people', 'Blueboy.md');
+  if (!fs.existsSync(profilePath)) {
+    fs.writeFileSync(profilePath, `# Blueboy (Claudio)\n\n- Maler / Content Creator\n- Projekte: YouTube, Schulabschluss (VA), Valorant, PC/Robotik\n- PC: Windows 11, i7-12700KF, RTX 5070\n- Vault: C:\\\\Users\\\\claud\\\\Documents\\\\Brain\\\\\n`, 'utf8');
+  }
+}
 
-// --- IPC: Window controls ---
-ipcMain.on('win:minimize', () => mainWindow.minimize());
-ipcMain.on('win:maximize', () => {
-  mainWindow.isMaximized() ? mainWindow.unmaximize() : mainWindow.maximize();
-});
-ipcMain.on('win:close', () => mainWindow.close());
+function brainWrite(category, title, content) {
+  const safeCat = BRAIN_CATEGORIES.includes(category) ? category : 'notes';
+  const safeName = title.replace(/[<>:"/\\|?*]/g, '_').substring(0, 100);
+  const filePath = path.join(BRAIN_PATH, safeCat, `${safeName}.md`);
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, content, 'utf8');
+  return `${safeCat}/${safeName}.md`;
+}
 
-// --- Tools for Claude ---
+function brainRead(category, title) {
+  const safeName = title.replace(/[<>:"/\\|?*]/g, '_');
+  const filePath = path.join(BRAIN_PATH, category, `${safeName}.md`);
+  try { return fs.readFileSync(filePath, 'utf8'); }
+  catch { return null; }
+}
+
+function brainList(category) {
+  try {
+    if (category) {
+      const catPath = path.join(BRAIN_PATH, category);
+      return fs.readdirSync(catPath)
+        .filter(f => f.endsWith('.md'))
+        .map(f => ({ category, title: f.replace('.md', '') }));
+    }
+    const result = [];
+    for (const cat of BRAIN_CATEGORIES) {
+      const catPath = path.join(BRAIN_PATH, cat);
+      try {
+        const files = fs.readdirSync(catPath).filter(f => f.endsWith('.md'));
+        for (const f of files) {
+          result.push({ category: cat, title: f.replace('.md', '') });
+        }
+      } catch {}
+    }
+    return result;
+  } catch { return []; }
+}
+
+function brainSearch(query) {
+  const results = [];
+  const q = query.toLowerCase();
+  for (const note of brainList()) {
+    const content = brainRead(note.category, note.title);
+    if (content && (content.toLowerCase().includes(q) || note.title.toLowerCase().includes(q))) {
+      results.push({
+        category: note.category,
+        title: note.title,
+        snippet: content.substring(0, 300)
+      });
+    }
+  }
+  return results;
+}
+
+function getBrainContext() {
+  const allNotes = brainList();
+  if (allNotes.length === 0) return '';
+  let ctx = '\n\nDein Brain (Wissensbasis):';
+  const byCategory = {};
+  for (const note of allNotes) {
+    if (!byCategory[note.category]) byCategory[note.category] = [];
+    byCategory[note.category].push(note.title);
+  }
+  for (const [cat, titles] of Object.entries(byCategory)) {
+    ctx += `\n- ${cat}: ${titles.join(', ')}`;
+  }
+  ctx += '\nNutze brain_read/brain_write/brain_search fuer Details.';
+  return ctx;
+}
+
+// ============================================
+// SYSTEM PROMPT + MESSAGE CONVERTERS
+// ============================================
+const BASE_SYSTEM = `Du bist Jarvis, der persoenliche KI-Assistent von Blueboy (Claudio). Du sprichst Deutsch (Schweizer Kontext). Du hast folgende Faehigkeiten:
+- Web-Suche (DuckDuckGo)
+- URLs abrufen und lesen
+- Dateisystem (lesen, schreiben, Ordner auflisten)
+- Shell-Befehle (PowerShell auf Windows 11)
+- Langzeit-Gedaechtnis (Fakten speichern via remember)
+- Strukturierte Wissensbasis (Brain) mit Kategorien: projects, people, decisions, goals, preferences, notes
+- Aufgaben an Worker-Agents delegieren (delegate_task)
+- Inhalte in der Preview anzeigen (show_preview)
+- Bilder analysieren (wenn der User ein Bild schickt)
+
+Nutze die Tools aktiv wenn noetig. Wichtige Infos ueber den User → im Brain speichern.
+Sein PC: Windows 11, i7-12700KF, RTX 5070
+Obsidian Vault: C:\\Users\\claud\\Documents\\Brain\\`;
+
+function buildSystemPrompt() {
+  return BASE_SYSTEM + getMemoryContext() + getBrainContext();
+}
+
+// Convert internal message format to Claude API format
+function convertMessagesForClaude(messages) {
+  return messages.map(msg => {
+    if (Array.isArray(msg.content)) {
+      return {
+        role: msg.role,
+        content: msg.content.map(block => {
+          if (block.type === 'image') {
+            return {
+              type: 'image',
+              source: { type: 'base64', media_type: block.mediaType, data: block.data }
+            };
+          }
+          return block;
+        })
+      };
+    }
+    return msg;
+  });
+}
+
+// Convert internal message format to OpenAI API format
+function convertMessagesForOpenAI(messages) {
+  return messages.map(msg => {
+    if (Array.isArray(msg.content)) {
+      return {
+        role: msg.role,
+        content: msg.content.map(block => {
+          if (block.type === 'image') {
+            return { type: 'image_url', image_url: { url: `data:${block.mediaType};base64,${block.data}` } };
+          }
+          return block;
+        })
+      };
+    }
+    return { role: msg.role, content: msg.content };
+  });
+}
+
+// Convert internal message format to Gemini API format
+function convertMessagesForGemini(messages) {
+  return messages
+    .filter(m => m.role !== 'system')
+    .map(msg => {
+      const role = msg.role === 'assistant' ? 'model' : 'user';
+      if (Array.isArray(msg.content)) {
+        return {
+          role,
+          parts: msg.content.map(block => {
+            if (block.type === 'image') {
+              return { inlineData: { mimeType: block.mediaType, data: block.data } };
+            }
+            return { text: block.text };
+          })
+        };
+      }
+      return { role, parts: [{ text: msg.content }] };
+    });
+}
+
+// Convert internal message format to Ollama API format
+function convertMessagesForOllama(messages) {
+  return messages.map(msg => {
+    if (Array.isArray(msg.content)) {
+      const text = msg.content.filter(b => b.type === 'text').map(b => b.text).join('\n');
+      const images = msg.content.filter(b => b.type === 'image').map(b => b.data);
+      const result = { role: msg.role, content: text };
+      if (images.length > 0) result.images = images;
+      return result;
+    }
+    return msg;
+  });
+}
+
+// ============================================
+// TOOLS — Alle verfuegbaren Werkzeuge
+// ============================================
 const TOOLS = [
   {
     name: 'web_search',
@@ -460,8 +635,19 @@ const TOOLS = [
     }
   },
   {
+    name: 'list_directory',
+    description: 'List files and folders in a directory on the users PC.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Absolute directory path' }
+      },
+      required: ['path']
+    }
+  },
+  {
     name: 'remember',
-    description: 'Save an important fact about the user to long-term memory. Use this when the user tells you something personal, a preference, a project detail, or anything worth remembering for future conversations. Examples: name, job, projects, preferences, important dates.',
+    description: 'Save an important fact about the user to long-term memory. Use for quick facts. For structured knowledge, use brain_write instead.',
     input_schema: {
       type: 'object',
       properties: {
@@ -469,21 +655,115 @@ const TOOLS = [
       },
       required: ['fact']
     }
+  },
+  {
+    name: 'brain_write',
+    description: 'Save a structured note to Jarvis Brain (knowledge base). Categories: projects, people, decisions, goals, preferences, notes. Creates or overwrites the note.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        category: { type: 'string', description: 'Category: projects, people, decisions, goals, preferences, or notes' },
+        title: { type: 'string', description: 'Note title (becomes filename)' },
+        content: { type: 'string', description: 'Markdown content of the note' }
+      },
+      required: ['category', 'title', 'content']
+    }
+  },
+  {
+    name: 'brain_read',
+    description: 'Read a note from Jarvis Brain by category and title.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        category: { type: 'string', description: 'Category name' },
+        title: { type: 'string', description: 'Note title' }
+      },
+      required: ['category', 'title']
+    }
+  },
+  {
+    name: 'brain_list',
+    description: 'List all notes in Jarvis Brain, optionally filtered by category.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        category: { type: 'string', description: 'Optional category filter' }
+      }
+    }
+  },
+  {
+    name: 'brain_search',
+    description: 'Search across all Brain notes for a keyword or phrase.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Search term' }
+      },
+      required: ['query']
+    }
+  },
+  {
+    name: 'delegate_task',
+    description: 'Delegate a sub-task to a Worker-Agent. The worker gets its own context and tools, works independently, and reports back. Use for complex tasks that can be broken into parts.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        task: { type: 'string', description: 'Clear description of what the worker should do' },
+        context: { type: 'string', description: 'Additional context the worker needs' }
+      },
+      required: ['task']
+    }
+  },
+  {
+    name: 'show_preview',
+    description: 'Show content in the preview panel. Supports HTML and Markdown. Use to display generated pages, documents, or visualizations.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        content: { type: 'string', description: 'HTML or Markdown content to preview' },
+        title: { type: 'string', description: 'Title for the preview panel' }
+      },
+      required: ['content']
+    }
   }
 ];
 
-// --- Tool Execution ---
+// Worker tools: same as main tools but without delegate_task (no recursion)
+const WORKER_TOOLS = TOOLS.filter(t => t.name !== 'delegate_task' && t.name !== 'show_preview');
+
+// OpenAI-compatible tool format (used by GPT, DeepSeek, Grok, Ollama)
+const OPENAI_TOOLS = TOOLS.map(t => ({
+  type: 'function',
+  function: { name: t.name, description: t.description, parameters: t.input_schema }
+}));
+
+const OPENAI_WORKER_TOOLS = WORKER_TOOLS.map(t => ({
+  type: 'function',
+  function: { name: t.name, description: t.description, parameters: t.input_schema }
+}));
+
+// Gemini tool format
+const GEMINI_TOOLS = TOOLS.map(t => ({
+  name: t.name,
+  description: t.description,
+  parameters: t.input_schema
+}));
+
+// Module-level state for delegate_task
+let _storedApiKey = '';
+
+// ============================================
+// TOOL EXECUTION
+// ============================================
 async function executeTool(name, input) {
   switch (name) {
     case 'web_search': {
       try {
-        // Use DuckDuckGo lite (simpler HTML, easier to parse)
         const resp = await fetch(`https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(input.query)}`, {
           headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
           signal: AbortSignal.timeout(10000)
         });
         const html = await resp.text();
-        // Extract text from result table rows
         const snippets = [];
         const linkRegex = /<a[^>]+href="([^"]+)"[^>]*class="result-link"[^>]*>([\s\S]*?)<\/a>/gi;
         const snippetRegex = /<td class="result-snippet">([\s\S]*?)<\/td>/gi;
@@ -499,28 +779,32 @@ async function executeTool(name, input) {
         if (snippets.length > 0) {
           return snippets.map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}\n   ${r.snippet || ''}`).join('\n\n');
         }
-        // Fallback: just strip all HTML and return raw text
         const rawText = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
         return rawText.substring(0, 3000) || 'Keine Ergebnisse gefunden.';
       } catch (e) {
         return `Suchfehler: ${e.message}`;
       }
     }
+
     case 'fetch_url': {
-      const resp = await fetch(input.url, {
-        headers: { 'User-Agent': 'Jarvis/1.0' },
-        signal: AbortSignal.timeout(15000)
-      });
-      const html = await resp.text();
-      // Strip HTML tags, keep text
-      const text = html
-        .replace(/<script[\s\S]*?<\/script>/gi, '')
-        .replace(/<style[\s\S]*?<\/style>/gi, '')
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-      return text.substring(0, 8000); // cap at 8k chars
+      try {
+        const resp = await fetch(input.url, {
+          headers: { 'User-Agent': 'Jarvis/2.0' },
+          signal: AbortSignal.timeout(15000)
+        });
+        const html = await resp.text();
+        const text = html
+          .replace(/<script[\s\S]*?<\/script>/gi, '')
+          .replace(/<style[\s\S]*?<\/style>/gi, '')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        return text.substring(0, 8000);
+      } catch (e) {
+        return `Fehler: ${e.message}`;
+      }
     }
+
     case 'run_command': {
       return new Promise((resolve) => {
         exec(input.command, { timeout: 30000, shell: 'powershell.exe' }, (err, stdout, stderr) => {
@@ -532,10 +816,12 @@ async function executeTool(name, input) {
         });
       });
     }
+
     case 'read_file': {
       try { return fs.readFileSync(input.path, 'utf8'); }
       catch (e) { return `Fehler: ${e.message}`; }
     }
+
     case 'write_file': {
       try {
         fs.mkdirSync(path.dirname(input.path), { recursive: true });
@@ -543,16 +829,82 @@ async function executeTool(name, input) {
         return `Datei geschrieben: ${input.path}`;
       } catch (e) { return `Fehler: ${e.message}`; }
     }
+
+    case 'list_directory': {
+      try {
+        const entries = fs.readdirSync(input.path, { withFileTypes: true });
+        const dirs = entries.filter(e => e.isDirectory()).map(e => `📁 ${e.name}/`);
+        const files = entries.filter(e => !e.isDirectory()).map(e => `📄 ${e.name}`);
+        return [...dirs, ...files].join('\n') || '(leerer Ordner)';
+      } catch (e) { return `Fehler: ${e.message}`; }
+    }
+
     case 'remember': {
       addMemoryFact(input.fact);
       return `Gespeichert: ${input.fact}`;
     }
+
+    case 'brain_write': {
+      const saved = brainWrite(input.category, input.title, input.content);
+      return `Brain-Notiz gespeichert: ${saved}`;
+    }
+
+    case 'brain_read': {
+      const content = brainRead(input.category, input.title);
+      return content || `Notiz nicht gefunden: ${input.category}/${input.title}`;
+    }
+
+    case 'brain_list': {
+      const notes = brainList(input.category);
+      if (notes.length === 0) return 'Keine Notizen gefunden.';
+      return notes.map(n => `- ${n.category}/${n.title}`).join('\n');
+    }
+
+    case 'brain_search': {
+      const results = brainSearch(input.query);
+      if (results.length === 0) return `Keine Treffer fuer "${input.query}".`;
+      return results.map(r => `- ${r.category}/${r.title}: ${r.snippet}`).join('\n\n');
+    }
+
+    case 'delegate_task': {
+      try {
+        const headers = await getClaudeHeaders(_storedApiKey);
+        const workerSystem = 'Du bist ein Worker-Agent von Jarvis. Erledige die Aufgabe praezise und kurz. Antworte auf Deutsch.';
+        const taskContent = input.context
+          ? `Kontext: ${input.context}\n\nAufgabe: ${input.task}`
+          : input.task;
+        const result = await runClaudeChat(
+          [{ role: 'user', content: taskContent }],
+          'claude-sonnet-4-6',
+          headers,
+          workerSystem,
+          WORKER_TOOLS,
+          5
+        );
+        return `[Worker-Ergebnis]\n${result}`;
+      } catch (e) {
+        return `Worker-Fehler: ${e.message}`;
+      }
+    }
+
+    case 'show_preview': {
+      if (mainWindow) {
+        mainWindow.webContents.send('preview:update', {
+          content: input.content,
+          title: input.title || 'Preview'
+        });
+      }
+      return 'Preview aktualisiert.';
+    }
+
     default:
       return `Unbekanntes Tool: ${name}`;
   }
 }
 
-// --- IPC: OAuth ---
+// ============================================
+// IPC: OAuth
+// ============================================
 ipcMain.handle('oauth:login', () => startOAuthLogin());
 ipcMain.handle('oauth:logout', () => { clearOAuthTokens(); return true; });
 ipcMain.handle('oauth:status', async () => {
@@ -562,24 +914,21 @@ ipcMain.handle('oauth:status', async () => {
   return { loggedIn: true, valid };
 });
 
-// --- IPC: Chat with Claude (with tool use) ---
-ipcMain.handle('chat:claude', async (_, messages, model, apiKey) => {
-  const memoryCtx = getMemoryContext();
-  const SYSTEM = 'Du bist Jarvis, der persoenliche KI-Assistent von Blueboy (Claudio). Du sprichst Deutsch. Du hast Zugriff auf Web-Suche, URL-Abruf, Dateisystem, Shell-Befehle und ein Langzeit-Gedaechtnis. Nutze die Tools aktiv wenn noetig. Wenn der User dir etwas Wichtiges ueber sich erzaehlt, speichere es mit dem remember-Tool. Sein PC: Windows 11, i7-12700KF, RTX 5070, Vault unter C:\\Users\\claud\\Documents\\Brain\\.' + memoryCtx;
-
-  const headers = await getClaudeHeaders(apiKey);
-  let currentMessages = [...messages];
-  const maxRounds = 10; // max tool-use rounds
+// ============================================
+// CLAUDE CHAT — Reusable conversation runner
+// ============================================
+async function runClaudeChat(messages, model, headers, system, tools, maxRounds = 10) {
+  let currentMessages = convertMessagesForClaude([...messages]);
 
   for (let round = 0; round < maxRounds; round++) {
     const resp = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers,
       body: JSON.stringify({
-        model: model,
+        model,
         max_tokens: 8192,
-        system: SYSTEM,
-        tools: TOOLS,
+        system,
+        tools: tools || [],
         messages: currentMessages
       })
     });
@@ -591,59 +940,40 @@ ipcMain.handle('chat:claude', async (_, messages, model, apiKey) => {
 
     const data = await resp.json();
 
-    // Check if Claude wants to use tools
     if (data.stop_reason === 'tool_use') {
-      // Add assistant response (with tool_use blocks)
       currentMessages.push({ role: 'assistant', content: data.content });
-
-      // Execute each tool call and collect results
       const toolResults = [];
       for (const block of data.content) {
         if (block.type === 'tool_use') {
           const result = await executeTool(block.name, block.input);
-          toolResults.push({
-            type: 'tool_result',
-            tool_use_id: block.id,
-            content: result
-          });
+          toolResults.push({ type: 'tool_result', tool_use_id: block.id, content: String(result) });
         }
       }
-
-      // Send tool results back
       currentMessages.push({ role: 'user', content: toolResults });
-      continue; // next round
+      continue;
     }
 
-    // No more tool use — extract final text
-    const textParts = data.content
-      .filter(b => b.type === 'text')
-      .map(b => b.text);
-    return textParts.join('\n') || '(keine Antwort)';
+    return data.content.filter(b => b.type === 'text').map(b => b.text).join('\n') || '(keine Antwort)';
   }
 
-  // If we exhausted rounds, try to return any text Claude gave us
-  return '(Jarvis hat zu viele Schritte gebraucht. Versuch die Frage einfacher zu stellen.)';
+  return '(Jarvis hat zu viele Schritte gebraucht.)';
+}
+
+// --- IPC: Chat with Claude ---
+ipcMain.handle('chat:claude', async (_, messages, model, apiKey) => {
+  _storedApiKey = apiKey;
+  const headers = await getClaudeHeaders(apiKey);
+  const system = buildSystemPrompt();
+  return runClaudeChat(messages, model, headers, system, TOOLS, 10);
 });
 
-// --- Ollama Tool Format ---
-const OLLAMA_TOOLS = TOOLS.map(t => ({
-  type: 'function',
-  function: {
-    name: t.name,
-    description: t.description,
-    parameters: t.input_schema
-  }
-}));
-
-// --- IPC: Chat with Ollama (with tool use) ---
+// ============================================
+// OLLAMA CHAT
+// ============================================
 ipcMain.handle('chat:ollama', async (_, messages, model, host) => {
-  const memoryCtx = getMemoryContext();
-  const systemMsg = {
-    role: 'system',
-    content: 'Du bist Jarvis, der persoenliche KI-Assistent von Blueboy (Claudio). Du sprichst Deutsch. Du hast Zugriff auf Web-Suche, URL-Abruf, Dateisystem, Shell-Befehle und ein Langzeit-Gedaechtnis. Nutze die Tools aktiv wenn noetig. Sein PC: Windows 11, i7-12700KF, RTX 5070, Vault unter C:\\Users\\claud\\Documents\\Brain\\.' + memoryCtx
-  };
-
-  let currentMessages = [systemMsg, ...messages];
+  const system = buildSystemPrompt();
+  const systemMsg = { role: 'system', content: system };
+  let currentMessages = [systemMsg, ...convertMessagesForOllama(messages)];
   const maxRounds = 5;
 
   for (let round = 0; round < maxRounds; round++) {
@@ -651,30 +981,23 @@ ipcMain.handle('chat:ollama', async (_, messages, model, host) => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: model,
+        model,
         messages: currentMessages,
-        tools: OLLAMA_TOOLS,
+        tools: OPENAI_WORKER_TOOLS,
         stream: false
       })
     });
 
-    if (!resp.ok) {
-      throw new Error(`Ollama Error: ${resp.status}`);
-    }
+    if (!resp.ok) throw new Error(`Ollama Error: ${resp.status}`);
 
     const data = await resp.json();
     const msg = data.message;
 
-    // Check for tool calls
     if (msg.tool_calls && msg.tool_calls.length > 0) {
       currentMessages.push(msg);
-
       for (const tc of msg.tool_calls) {
         const result = await executeTool(tc.function.name, tc.function.arguments);
-        currentMessages.push({
-          role: 'tool',
-          content: result
-        });
+        currentMessages.push({ role: 'tool', content: String(result) });
       }
       continue;
     }
@@ -685,7 +1008,117 @@ ipcMain.handle('chat:ollama', async (_, messages, model, host) => {
   return '(Jarvis hat zu viele Schritte gebraucht.)';
 });
 
-// --- IPC: Shell command ---
+// ============================================
+// OPENAI-COMPATIBLE CHAT (GPT, DeepSeek, Grok)
+// ============================================
+ipcMain.handle('chat:openai-compatible', async (_, messages, model, apiKey, baseUrl) => {
+  if (!apiKey) throw new Error('API Key nicht gesetzt! Gehe zu Einstellungen.');
+
+  const system = buildSystemPrompt();
+  const systemMsg = { role: 'system', content: system };
+  let currentMessages = [systemMsg, ...convertMessagesForOpenAI(messages)];
+  const maxRounds = 10;
+
+  for (let round = 0; round < maxRounds; round++) {
+    const resp = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${apiKey}`
+      },
+      body: JSON.stringify({
+        model,
+        messages: currentMessages,
+        tools: OPENAI_TOOLS
+      })
+    });
+
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error(err?.error?.message || `API Error: ${resp.status}`);
+    }
+
+    const data = await resp.json();
+    const choice = data.choices[0];
+    const msg = choice.message;
+
+    if (msg.tool_calls && msg.tool_calls.length > 0) {
+      currentMessages.push(msg);
+      for (const tc of msg.tool_calls) {
+        let args;
+        try { args = JSON.parse(tc.function.arguments); }
+        catch { args = {}; }
+        const result = await executeTool(tc.function.name, args);
+        currentMessages.push({ role: 'tool', tool_call_id: tc.id, content: String(result) });
+      }
+      continue;
+    }
+
+    return msg.content || '(keine Antwort)';
+  }
+
+  return '(Zu viele Schritte.)';
+});
+
+// ============================================
+// GEMINI CHAT
+// ============================================
+ipcMain.handle('chat:gemini', async (_, messages, model, apiKey) => {
+  if (!apiKey) throw new Error('Gemini API Key nicht gesetzt! Gehe zu Einstellungen.');
+
+  const system = buildSystemPrompt();
+  let contents = convertMessagesForGemini(messages);
+  const maxRounds = 10;
+
+  for (let round = 0; round < maxRounds; round++) {
+    const resp = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents,
+          tools: [{ functionDeclarations: GEMINI_TOOLS }]
+        })
+      }
+    );
+
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error(err?.error?.message || `Gemini Error: ${resp.status}`);
+    }
+
+    const data = await resp.json();
+    const candidate = data.candidates?.[0];
+    if (!candidate) return '(keine Antwort)';
+
+    const parts = candidate.content?.parts || [];
+    const functionCalls = parts.filter(p => p.functionCall);
+
+    if (functionCalls.length > 0) {
+      contents.push({ role: 'model', parts });
+      const responseParts = [];
+      for (const fc of functionCalls) {
+        const result = await executeTool(fc.functionCall.name, fc.functionCall.args || {});
+        responseParts.push({
+          functionResponse: { name: fc.functionCall.name, response: { result: String(result) } }
+        });
+      }
+      contents.push({ role: 'user', parts: responseParts });
+      continue;
+    }
+
+    const textParts = parts.filter(p => p.text);
+    return textParts.map(p => p.text).join('\n') || '(keine Antwort)';
+  }
+
+  return '(Zu viele Schritte.)';
+});
+
+// ============================================
+// IPC: Shell & File System
+// ============================================
 ipcMain.handle('shell:exec', (_, cmd) => {
   return new Promise((resolve) => {
     exec(cmd, { timeout: 30000 }, (err, stdout, stderr) => {
@@ -694,7 +1127,6 @@ ipcMain.handle('shell:exec', (_, cmd) => {
   });
 });
 
-// --- IPC: File system ---
 ipcMain.handle('fs:read', (_, filePath) => {
   try { return fs.readFileSync(filePath, 'utf8'); }
   catch (e) { throw new Error(e.message); }
@@ -713,3 +1145,34 @@ ipcMain.handle('fs:list', (_, dirPath) => {
     }));
   } catch (e) { throw new Error(e.message); }
 });
+
+// ============================================
+// IPC: Config & Memory
+// ============================================
+ipcMain.handle('config:load', () => loadConfig());
+ipcMain.handle('config:save', (_, cfg) => { saveConfig(cfg); return true; });
+ipcMain.handle('memory:load', () => loadMemory());
+ipcMain.handle('memory:save-chat', (_, title, messages) => {
+  saveConversation(title, messages);
+  return true;
+});
+
+// ============================================
+// IPC: Brain
+// ============================================
+ipcMain.handle('brain:list', (_, category) => brainList(category));
+ipcMain.handle('brain:read', (_, category, title) => brainRead(category, title));
+ipcMain.handle('brain:write', (_, category, title, content) => {
+  brainWrite(category, title, content);
+  return true;
+});
+ipcMain.handle('brain:search', (_, query) => brainSearch(query));
+
+// ============================================
+// IPC: Window Controls
+// ============================================
+ipcMain.on('win:minimize', () => mainWindow.minimize());
+ipcMain.on('win:maximize', () => {
+  mainWindow.isMaximized() ? mainWindow.unmaximize() : mainWindow.maximize();
+});
+ipcMain.on('win:close', () => mainWindow.close());

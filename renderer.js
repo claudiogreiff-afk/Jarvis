@@ -53,6 +53,11 @@ window.addEventListener('DOMContentLoaded', async () => {
     updatePreviewContent(data.content, data.title);
     showPanel('preview');
   });
+
+  // Listen for timer events
+  jarvis.onTimerFired((data) => {
+    addMessage('assistant', `⏰ **Timer abgelaufen:** ${data.label}`);
+  });
 });
 
 // ============================================
@@ -499,6 +504,7 @@ function toggleSettings() {
     document.getElementById('set-gemini-key').value = config.geminiKey || '';
     document.getElementById('set-deepseek-key').value = config.deepseekKey || '';
     document.getElementById('set-grok-key').value = config.grokKey || '';
+    document.getElementById('set-youtube-key').value = config.youtubeKey || '';
     document.getElementById('set-ollama-host').value = config.ollamaHost || 'http://localhost:11434';
     document.getElementById('set-ollama-models').value = config.ollamaModels || 'qwen3.5:4b';
     updateOAuthUI();
@@ -513,6 +519,7 @@ async function saveSettings() {
   config.geminiKey = document.getElementById('set-gemini-key').value.trim();
   config.deepseekKey = document.getElementById('set-deepseek-key').value.trim();
   config.grokKey = document.getElementById('set-grok-key').value.trim();
+  config.youtubeKey = document.getElementById('set-youtube-key').value.trim();
   config.ollamaHost = document.getElementById('set-ollama-host').value.trim();
   config.ollamaModels = document.getElementById('set-ollama-models').value.trim();
 

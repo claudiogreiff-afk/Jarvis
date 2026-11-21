@@ -47,6 +47,9 @@ contextBridge.exposeInMainWorld('jarvis', {
   todosLoad: () => ipcRenderer.invoke('todos:load'),
   todosSave: (todo) => ipcRenderer.invoke('todos:save', todo),
 
+  // Timer events
+  onTimerFired: (cb) => ipcRenderer.on('timer:fired', (_, data) => cb(data)),
+
   // Window
   minimize: () => ipcRenderer.send('win:minimize'),
   maximize: () => ipcRenderer.send('win:maximize'),

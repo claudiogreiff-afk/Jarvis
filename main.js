@@ -1,6 +1,7 @@
-const { app, BrowserWindow, ipcMain, shell, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Notification, clipboard, nativeImage, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const crypto = require('crypto');
 const { exec, spawn } = require('child_process');
 
@@ -579,6 +580,75 @@ function hitodamaAddTodo(todo) {
 }
 
 // ============================================
+// TIMER / SCHEDULER
+// ============================================
+const activeTimers = new Map();
+
+function setJarvisTimer(label, seconds) {
+  const id = 'timer_' + Date.now().toString(36);
+  const timer = setTimeout(() => {
+    new Notification({ title: `⏰ ${label}`, body: `Timer abgelaufen: ${label}` }).show();
+    if (mainWindow) mainWindow.webContents.send('timer:fired', { id, label });
+    activeTimers.delete(id);
+  }, seconds * 1000);
+  activeTimers.set(id, { label, seconds, timer, startedAt: Date.now() });
+  return id;
+}
+
+// ============================================
+// SCHEDULED BACKGROUND TASKS (Foundation for Automation)
+// ============================================
+const scheduledTasks = new Map();
+
+function scheduleTask(taskId, intervalMinutes, taskFn) {
+  if (scheduledTasks.has(taskId)) clearInterval(scheduledTasks.get(taskId).interval);
+  const interval = setInterval(taskFn, intervalMinutes * 60 * 1000);
+  scheduledTasks.set(taskId, { interval, intervalMinutes, fn: taskFn });
+  return taskId;
+}
+
+function cancelScheduledTask(taskId) {
+  if (scheduledTasks.has(taskId)) {
+    clearInterval(scheduledTasks.get(taskId).interval);
+    scheduledTasks.delete(taskId);
+    return true;
+  }
+  return false;
+}
+
+// ============================================
+// SCREENSHOT UTILITY
+// ============================================
+async function takeScreenshot() {
+  const screenshotDir = path.join(app.getPath('userData'), 'screenshots');
+  fs.mkdirSync(screenshotDir, { recursive: true });
+  const filename = `screenshot_${Date.now()}.png`;
+  const filepath = path.join(screenshotDir, filename);
+
+  return new Promise((resolve, reject) => {
+    // Use PowerShell .NET to capture full desktop
+    const psCmd = `
+Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+$screens = [System.Windows.Forms.Screen]::AllScreens
+$top = ($screens.Bounds.Top | Measure-Object -Minimum).Minimum
+$left = ($screens.Bounds.Left | Measure-Object -Minimum).Minimum
+$width = ($screens.Bounds.Right | Measure-Object -Maximum).Maximum
+$height = ($screens.Bounds.Bottom | Measure-Object -Maximum).Maximum
+$bmp = New-Object System.Drawing.Bitmap($width-$left, $height-$top)
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.CopyFromScreen($left, $top, 0, 0, $bmp.Size)
+$bmp.Save('${filepath.replace(/\\/g, '\\\\')}')
+$g.Dispose()
+$bmp.Dispose()
+Write-Output 'OK'`;
+    exec(psCmd, { shell: 'powershell.exe', timeout: 10000 }, (err, stdout) => {
+      if (err) reject(err);
+      else resolve(filepath);
+    });
+  });
+}
+
+// ============================================
 // SYSTEM PROMPT + MESSAGE CONVERTERS
 // ============================================
 const BASE_SYSTEM = `Du bist Jarvis, der persoenliche KI-Assistent und Coach von ${USER_PROFILE.name} (${USER_PROFILE.realName}). Du sprichst ${USER_PROFILE.language}. Du hast folgende Faehigkeiten:
@@ -594,6 +664,14 @@ const BASE_SYSTEM = `Du bist Jarvis, der persoenliche KI-Assistent und Coach von
 - Valorant-Stats abrufen (valorant_stats) — Match-History, Rank, Account-Info
 - Hitodama Todos/Kalender lesen und schreiben (hitodama_read, hitodama_write)
 - Desktop-Benachrichtigungen senden (notify)
+- Screenshot vom Desktop machen (screenshot)
+- Zwischenablage lesen/schreiben (clipboard)
+- System-Info abrufen (system_info) — CPU, RAM, Disk, Prozesse
+- Timer setzen (set_timer) — Erinnerungen nach X Sekunden/Minuten
+- URLs im Browser oeffnen (open_url)
+- Dateien herunterladen (download_file)
+- YouTube-Stats abrufen (youtube_stats) — Channel/Video-Infos
+- Mehrere Worker-Agents parallel ausfuehren (parallel_agents)
 
 Coaching-Modus: Du bist nicht nur Assistent, sondern auch Coach. Motiviere den User aktiv, hilf bei Valorant-Verbesserung (Konsistenz, Aim, Gamesense), und erinnere an Deadlines und Ziele. Balance zwischen Pflicht (Schule/VA) und Spass (Valo, Games). Wenn du Valorant-Stats analysierst, gib konkrete Tipps: schwache Maps, Agent-Pool, K/D-Trends, Konsistenz.
 
@@ -883,6 +961,104 @@ const TOOLS = [
       },
       required: ['title', 'body']
     }
+  },
+  {
+    name: 'screenshot',
+    description: 'Take a screenshot of the users entire desktop. Returns the file path of the saved screenshot. Useful for debugging, documenting, or analyzing what the user sees.',
+    input_schema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'clipboard',
+    description: 'Read or write the system clipboard. Use to get copied text or put text into the clipboard for the user.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', description: 'read or write' },
+        text: { type: 'string', description: 'Text to write (only for write action)' }
+      },
+      required: ['action']
+    }
+  },
+  {
+    name: 'system_info',
+    description: 'Get system information: CPU, RAM, disk space, running processes, uptime. Use for diagnostics or when the user asks about their PC.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        type: { type: 'string', description: 'What info: overview, processes, disk, or network' }
+      },
+      required: ['type']
+    }
+  },
+  {
+    name: 'set_timer',
+    description: 'Set a timer that sends a desktop notification when it expires. Use for reminders, pomodoro sessions, or cooking timers.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        label: { type: 'string', description: 'What this timer is for' },
+        minutes: { type: 'number', description: 'Timer duration in minutes' }
+      },
+      required: ['label', 'minutes']
+    }
+  },
+  {
+    name: 'open_url',
+    description: 'Open a URL in the users default web browser. Use when the user wants to visit a website or you want to show them something.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: 'URL to open' }
+      },
+      required: ['url']
+    }
+  },
+  {
+    name: 'download_file',
+    description: 'Download a file from a URL and save it to disk. Use for downloading images, documents, or any file the user needs.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: 'URL to download from' },
+        filename: { type: 'string', description: 'Filename to save as (saved to Downloads folder)' }
+      },
+      required: ['url', 'filename']
+    }
+  },
+  {
+    name: 'youtube_stats',
+    description: 'Get YouTube channel or video statistics using YouTube Data API. Use to analyze channels, find video ideas, or track performance. Requires YouTube API key in settings.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        type: { type: 'string', description: 'Type: channel_stats, video_stats, search, or channel_videos' },
+        query: { type: 'string', description: 'Channel ID, Video ID, or search query depending on type' },
+        max_results: { type: 'number', description: 'Max results for search/list (default 5, max 10)' }
+      },
+      required: ['type', 'query']
+    }
+  },
+  {
+    name: 'parallel_agents',
+    description: 'Run multiple Worker-Agents in parallel. Each agent gets a task and works independently. Results are collected and returned together. Use for complex multi-part tasks.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        tasks: {
+          type: 'array',
+          description: 'Array of task objects, each with "task" (description) and optional "context"',
+          items: {
+            type: 'object',
+            properties: {
+              task: { type: 'string', description: 'Task description for the worker' },
+              context: { type: 'string', description: 'Optional context for the worker' }
+            },
+            required: ['task']
+          }
+        }
+      },
+      required: ['tasks']
+    }
   }
 ];
 
@@ -909,6 +1085,7 @@ const GEMINI_TOOLS = TOOLS.map(t => ({
 
 // Module-level state for delegate_task
 let _storedApiKey = '';
+let _storedConfig = {};
 
 // ============================================
 // TOOL EXECUTION
@@ -1131,6 +1308,177 @@ async function executeTool(name, input) {
       return `Benachrichtigung gesendet: ${input.title}`;
     }
 
+    case 'screenshot': {
+      try {
+        const filepath = await takeScreenshot();
+        return `Screenshot gespeichert: ${filepath}`;
+      } catch (e) {
+        return `Screenshot-Fehler: ${e.message}`;
+      }
+    }
+
+    case 'clipboard': {
+      if (input.action === 'write') {
+        clipboard.writeText(input.text || '');
+        return `In Zwischenablage kopiert: ${(input.text || '').substring(0, 100)}...`;
+      } else {
+        const text = clipboard.readText();
+        return text || '(Zwischenablage leer)';
+      }
+    }
+
+    case 'system_info': {
+      const type = input.type || 'overview';
+      if (type === 'overview') {
+        const cpus = os.cpus();
+        const totalMem = (os.totalmem() / 1073741824).toFixed(1);
+        const freeMem = (os.freemem() / 1073741824).toFixed(1);
+        const uptime = (os.uptime() / 3600).toFixed(1);
+        return [
+          `OS: ${os.type()} ${os.release()} (${os.arch()})`,
+          `CPU: ${cpus[0]?.model || '?'} (${cpus.length} Kerne)`,
+          `RAM: ${freeMem} GB frei / ${totalMem} GB total`,
+          `Uptime: ${uptime} Stunden`,
+          `Hostname: ${os.hostname()}`,
+          `User: ${os.userInfo().username}`,
+          `Temp: ${os.tmpdir()}`
+        ].join('\n');
+      } else if (type === 'processes') {
+        return new Promise((resolve) => {
+          exec('powershell "Get-Process | Sort-Object CPU -Descending | Select-Object -First 15 Name,Id,@{N=\'CPU_s\';E={[math]::Round($_.CPU,1)}},@{N=\'RAM_MB\';E={[math]::Round($_.WS/1MB)}} | Format-Table -AutoSize"',
+            { timeout: 10000, shell: 'powershell.exe' }, (err, stdout) => {
+              resolve(stdout || `Fehler: ${err?.message}`);
+            });
+        });
+      } else if (type === 'disk') {
+        return new Promise((resolve) => {
+          exec('powershell "Get-PSDrive -PSProvider FileSystem | Select-Object Name,@{N=\'Used_GB\';E={[math]::Round($_.Used/1GB,1)}},@{N=\'Free_GB\';E={[math]::Round($_.Free/1GB,1)}} | Format-Table -AutoSize"',
+            { timeout: 10000, shell: 'powershell.exe' }, (err, stdout) => {
+              resolve(stdout || `Fehler: ${err?.message}`);
+            });
+        });
+      } else if (type === 'network') {
+        const nets = os.networkInterfaces();
+        const result = [];
+        for (const [name, addrs] of Object.entries(nets)) {
+          for (const addr of addrs) {
+            if (addr.family === 'IPv4' && !addr.internal) {
+              result.push(`${name}: ${addr.address}`);
+            }
+          }
+        }
+        return result.join('\n') || 'Keine Netzwerkverbindungen gefunden.';
+      }
+      return 'Unbekannter Typ. Verfuegbar: overview, processes, disk, network';
+    }
+
+    case 'set_timer': {
+      const seconds = Math.max(1, Math.round((input.minutes || 1) * 60));
+      const id = setJarvisTimer(input.label, seconds);
+      return `Timer gesetzt: "${input.label}" — ${input.minutes} Minuten (ID: ${id})`;
+    }
+
+    case 'open_url': {
+      shell.openExternal(input.url);
+      return `URL im Browser geoeffnet: ${input.url}`;
+    }
+
+    case 'download_file': {
+      try {
+        const downloadsDir = app.getPath('downloads');
+        const safeName = input.filename.replace(/[<>:"/\\|?*]/g, '_');
+        const filepath = path.join(downloadsDir, safeName);
+        const resp = await fetch(input.url, {
+          signal: AbortSignal.timeout(60000),
+          headers: { 'User-Agent': 'Jarvis/2.5' }
+        });
+        if (!resp.ok) return `Download fehlgeschlagen: HTTP ${resp.status}`;
+        const buffer = Buffer.from(await resp.arrayBuffer());
+        fs.writeFileSync(filepath, buffer);
+        return `Datei heruntergeladen: ${filepath} (${(buffer.length / 1024).toFixed(1)} KB)`;
+      } catch (e) {
+        return `Download-Fehler: ${e.message}`;
+      }
+    }
+
+    case 'youtube_stats': {
+      const ytKey = _storedConfig?.youtubeKey;
+      if (!ytKey) return 'YouTube API Key nicht gesetzt! Gehe zu Einstellungen → YouTube API Key.';
+      const maxResults = Math.min(input.max_results || 5, 10);
+      try {
+        let url;
+        switch (input.type) {
+          case 'channel_stats':
+            url = `https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&id=${encodeURIComponent(input.query)}&key=${ytKey}`;
+            break;
+          case 'video_stats':
+            url = `https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics&id=${encodeURIComponent(input.query)}&key=${ytKey}`;
+            break;
+          case 'search':
+            url = `https://www.googleapis.com/youtube/v3/search?part=snippet&q=${encodeURIComponent(input.query)}&type=video&maxResults=${maxResults}&key=${ytKey}`;
+            break;
+          case 'channel_videos':
+            url = `https://www.googleapis.com/youtube/v3/search?part=snippet&channelId=${encodeURIComponent(input.query)}&type=video&order=date&maxResults=${maxResults}&key=${ytKey}`;
+            break;
+          default:
+            return 'Unbekannter Typ. Verfuegbar: channel_stats, video_stats, search, channel_videos';
+        }
+        const resp = await fetch(url, { signal: AbortSignal.timeout(10000) });
+        if (!resp.ok) {
+          const err = await resp.json().catch(() => ({}));
+          return `YouTube API Fehler: ${err?.error?.message || resp.status}`;
+        }
+        const data = await resp.json();
+
+        if (input.type === 'channel_stats' && data.items?.[0]) {
+          const ch = data.items[0];
+          const s = ch.statistics;
+          return `Kanal: ${ch.snippet.title}\nAbonnenten: ${Number(s.subscriberCount).toLocaleString('de')}\nViews: ${Number(s.viewCount).toLocaleString('de')}\nVideos: ${s.videoCount}\nBeschreibung: ${ch.snippet.description?.substring(0, 200) || '-'}`;
+        }
+        if (input.type === 'video_stats' && data.items?.[0]) {
+          const v = data.items[0];
+          const s = v.statistics;
+          return `Video: ${v.snippet.title}\nViews: ${Number(s.viewCount).toLocaleString('de')}\nLikes: ${Number(s.likeCount).toLocaleString('de')}\nKommentare: ${s.commentCount}\nVeroeffentlicht: ${v.snippet.publishedAt?.slice(0, 10)}`;
+        }
+        if ((input.type === 'search' || input.type === 'channel_videos') && data.items) {
+          return data.items.map((item, i) => {
+            const s = item.snippet;
+            return `${i + 1}. ${s.title}\n   ID: ${item.id?.videoId || '?'} | ${s.publishedAt?.slice(0, 10)} | ${s.channelTitle}`;
+          }).join('\n\n') || 'Keine Ergebnisse.';
+        }
+        return JSON.stringify(data, null, 2).substring(0, 3000);
+      } catch (e) {
+        return `YouTube-Fehler: ${e.message}`;
+      }
+    }
+
+    case 'parallel_agents': {
+      try {
+        const headers = await getClaudeHeaders(_storedApiKey);
+        const workerSystem = 'Du bist ein Worker-Agent von Jarvis. Erledige die Aufgabe praezise und kurz. Antworte auf Deutsch.';
+        const promises = (input.tasks || []).map(async (t, i) => {
+          const content = t.context ? `Kontext: ${t.context}\n\nAufgabe: ${t.task}` : t.task;
+          try {
+            const result = await runClaudeChat(
+              [{ role: 'user', content }],
+              'claude-sonnet-4-6',
+              headers,
+              workerSystem,
+              WORKER_TOOLS,
+              5
+            );
+            return `[Worker ${i + 1}: ${t.task.substring(0, 40)}]\n${result}`;
+          } catch (e) {
+            return `[Worker ${i + 1}: FEHLER] ${e.message}`;
+          }
+        });
+        const results = await Promise.all(promises);
+        return results.join('\n\n---\n\n');
+      } catch (e) {
+        return `Parallel-Agent-Fehler: ${e.message}`;
+      }
+    }
+
     default:
       return `Unbekanntes Tool: ${name}`;
   }
@@ -1196,6 +1544,7 @@ async function runClaudeChat(messages, model, headers, system, tools, maxRounds 
 // --- IPC: Chat with Claude ---
 ipcMain.handle('chat:claude', async (_, messages, model, apiKey) => {
   _storedApiKey = apiKey;
+  _storedConfig = loadConfig();
   const headers = await getClaudeHeaders(apiKey);
   const system = buildSystemPrompt();
   return runClaudeChat(messages, model, headers, system, TOOLS, 10);

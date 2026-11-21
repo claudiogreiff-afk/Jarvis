@@ -7,6 +7,8 @@ let config = {};
 let chatMessages = [];
 let isLoading = false;
 let pendingImages = []; // { data: base64, mediaType: 'image/png', name: 'file.png' }
+let ttsEnabled = true;
+let currentUtterance = null;
 
 // --- Provider Base URLs ---
 const PROVIDER_URLS = {
@@ -186,7 +188,11 @@ function addMessage(role, content) {
     html = formatText(String(content));
   }
 
-  div.innerHTML = `<div class="msg-content">${html}</div>`;
+  if (role === 'assistant') {
+    div.innerHTML = `<div class="msg-content">${html}</div><button class="btn-speak" onclick="speakMessage(this)" title="Vorlesen">🔊</button>`;
+  } else {
+    div.innerHTML = `<div class="msg-content">${html}</div>`;
+  }
   container.appendChild(div);
   container.scrollTop = container.scrollHeight;
 }
@@ -547,6 +553,222 @@ async function oauthLogin() {
 async function oauthLogout() {
   await jarvis.oauthLogout();
   updateOAuthUI(false);
+}
+
+// ============================================
+// TTS — Jarvis Stimme (Web Speech API)
+// ============================================
+function speakMessage(btn) {
+  // Stop if already speaking
+  if (speechSynthesis.speaking) {
+    speechSynthesis.cancel();
+    currentUtterance = null;
+    return;
+  }
+
+  const msgContent = btn.parentElement.querySelector('.msg-content');
+  if (!msgContent) return;
+
+  const text = msgContent.innerText;
+  if (!text) return;
+
+  const utter = new SpeechSynthesisUtterance(text);
+  utter.lang = 'de-DE';
+  utter.rate = 1.0;
+  utter.pitch = 0.9;
+
+  // Prefer a good German voice
+  const voices = speechSynthesis.getVoices();
+  const deVoice = voices.find(v => v.lang.startsWith('de') && v.name.includes('Male')) ||
+                  voices.find(v => v.lang.startsWith('de')) ||
+                  voices[0];
+  if (deVoice) utter.voice = deVoice;
+
+  btn.textContent = '⏹';
+  utter.onend = () => { btn.textContent = '🔊'; currentUtterance = null; };
+  utter.onerror = () => { btn.textContent = '🔊'; currentUtterance = null; };
+
+  currentUtterance = utter;
+  speechSynthesis.speak(utter);
+}
+
+// Preload voices (Chrome needs this)
+if (typeof speechSynthesis !== 'undefined') {
+  speechSynthesis.getVoices();
+  speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices();
+}
+
+// ============================================
+// CALENDAR PANEL
+// ============================================
+function toggleCalendar() {
+  const panel = document.getElementById('calendar-panel');
+  panel.classList.toggle('hidden');
+  if (!panel.classList.contains('hidden')) {
+    loadCalendar();
+  }
+}
+
+async function loadCalendar() {
+  const cal = await jarvis.calendarLoad();
+  const eventsContainer = document.getElementById('calendar-events');
+  const gridContainer = document.getElementById('calendar-grid');
+
+  // Build mini month grid
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const firstDay = new Date(year, month, 1).getDay();
+  const startOffset = firstDay === 0 ? 6 : firstDay - 1; // Monday start
+
+  const monthNames = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+
+  let gridHtml = `<div class="cal-month-label">${monthNames[month]} ${year}</div>`;
+  gridHtml += '<div class="cal-grid">';
+  gridHtml += ['Mo','Di','Mi','Do','Fr','Sa','So'].map(d => `<span class="cal-day-label">${d}</span>`).join('');
+
+  // Event dates for highlighting
+  const eventDates = new Set(cal.entries.map(e => e.date));
+
+  for (let i = 0; i < startOffset; i++) gridHtml += '<span class="cal-day empty"></span>';
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const isToday = d === now.getDate();
+    const hasEvent = eventDates.has(dateStr);
+    const classes = ['cal-day'];
+    if (isToday) classes.push('today');
+    if (hasEvent) classes.push('has-event');
+    gridHtml += `<span class="${classes.join(' ')}">${d}</span>`;
+  }
+  gridHtml += '</div>';
+  gridContainer.innerHTML = gridHtml;
+
+  // Upcoming events list
+  const today = now.toISOString().slice(0, 10);
+  const upcoming = cal.entries
+    .filter(e => e.date >= today)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(0, 10);
+
+  if (upcoming.length === 0) {
+    eventsContainer.innerHTML = '<div class="cal-empty">Keine anstehenden Termine.</div>';
+    return;
+  }
+
+  eventsContainer.innerHTML = '<div class="cal-section-title">Anstehend</div>' +
+    upcoming.map(e => {
+      const daysUntil = Math.ceil((new Date(e.date) - now) / 86400000);
+      const relLabel = daysUntil === 0 ? 'Heute' : daysUntil === 1 ? 'Morgen' : `in ${daysUntil}d`;
+      return `<div class="cal-event">
+        <div class="cal-event-date">${e.date.slice(5)}${e.time ? ' ' + e.time : ''}</div>
+        <div class="cal-event-info">
+          <span class="cal-event-title">${e.title}</span>
+          <span class="cal-event-rel">${relLabel}</span>
+        </div>
+      </div>`;
+    }).join('');
+}
+
+// ============================================
+// BRAIN GRAPH (D3.js Force-Directed)
+// ============================================
+let graphSimulation = null;
+
+function toggleGraph() {
+  const panel = document.getElementById('graph-panel');
+  panel.classList.toggle('hidden');
+  if (!panel.classList.contains('hidden')) {
+    loadGraph();
+  } else {
+    if (graphSimulation) { graphSimulation.stop(); graphSimulation = null; }
+  }
+}
+
+async function loadGraph() {
+  const data = await jarvis.brainGraphData();
+  if (!data || data.nodes.length === 0) {
+    document.getElementById('graph-content').innerHTML = '<div class="graph-empty">Noch keine Brain-Notizen vorhanden.</div>';
+    return;
+  }
+
+  // Restore SVG
+  document.getElementById('graph-content').innerHTML = '<svg id="graph-svg"></svg>';
+
+  const svg = d3.select('#graph-svg');
+  const container = document.getElementById('graph-content');
+  const width = container.clientWidth;
+  const height = container.clientHeight;
+
+  svg.attr('width', width).attr('height', height);
+  svg.selectAll('*').remove();
+
+  const catColors = {
+    projects: '#4a9eff',
+    people: '#4ade80',
+    decisions: '#fb923c',
+    goals: '#a78bfa',
+    preferences: '#f472b6',
+    notes: '#888'
+  };
+
+  // Deep copy data for D3 (it mutates objects)
+  const nodes = data.nodes.map(n => ({ ...n }));
+  const links = data.links.map(l => ({ source: l.source, target: l.target }));
+
+  const g = svg.append('g');
+
+  // Zoom
+  svg.call(d3.zoom().scaleExtent([0.3, 3]).on('zoom', (event) => {
+    g.attr('transform', event.transform);
+  }));
+
+  const link = g.selectAll('.graph-link')
+    .data(links)
+    .enter().append('line')
+    .attr('class', 'graph-link')
+    .attr('stroke', '#333')
+    .attr('stroke-width', 1)
+    .attr('stroke-opacity', 0.6);
+
+  const node = g.selectAll('.graph-node')
+    .data(nodes)
+    .enter().append('g')
+    .attr('class', 'graph-node')
+    .call(d3.drag()
+      .on('start', (event, d) => {
+        if (!event.active) graphSimulation.alphaTarget(0.3).restart();
+        d.fx = d.x; d.fy = d.y;
+      })
+      .on('drag', (event, d) => { d.fx = event.x; d.fy = event.y; })
+      .on('end', (event, d) => {
+        if (!event.active) graphSimulation.alphaTarget(0);
+        d.fx = null; d.fy = null;
+      })
+    );
+
+  node.append('circle')
+    .attr('r', d => Math.max(6, Math.min(16, d.size / 50)))
+    .attr('fill', d => catColors[d.category] || '#888')
+    .attr('stroke', '#1a1a1a')
+    .attr('stroke-width', 1.5);
+
+  node.append('text')
+    .text(d => d.title.length > 15 ? d.title.slice(0, 15) + '…' : d.title)
+    .attr('dx', 10)
+    .attr('dy', 4)
+    .attr('fill', '#ccc')
+    .attr('font-size', '10px');
+
+  graphSimulation = d3.forceSimulation(nodes)
+    .force('link', d3.forceLink(links).id(d => d.id).distance(80))
+    .force('charge', d3.forceManyBody().strength(-150))
+    .force('center', d3.forceCenter(width / 2, height / 2))
+    .on('tick', () => {
+      link.attr('x1', d => d.source.x).attr('y1', d => d.source.y)
+          .attr('x2', d => d.target.x).attr('y2', d => d.target.y);
+      node.attr('transform', d => `translate(${d.x},${d.y})`);
+    });
 }
 
 // ============================================

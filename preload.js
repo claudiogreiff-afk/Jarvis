@@ -39,6 +39,13 @@ contextBridge.exposeInMainWorld('jarvis', {
   brainRead: (category, title) => ipcRenderer.invoke('brain:read', category, title),
   brainWrite: (category, title, content) => ipcRenderer.invoke('brain:write', category, title, content),
   brainSearch: (query) => ipcRenderer.invoke('brain:search', query),
+  brainGraphData: () => ipcRenderer.invoke('brain:graph-data'),
+
+  // Calendar & Todos (Hitodama)
+  calendarLoad: () => ipcRenderer.invoke('calendar:load'),
+  calendarSave: (event) => ipcRenderer.invoke('calendar:save', event),
+  todosLoad: () => ipcRenderer.invoke('todos:load'),
+  todosSave: (todo) => ipcRenderer.invoke('todos:save', todo),
 
   // Window
   minimize: () => ipcRenderer.send('win:minimize'),

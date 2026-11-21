@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -11,8 +11,11 @@ const { exec, spawn } = require('child_process');
 
 // --- User Profile (loaded from jarvis-profile.json, NOT committed to git) ---
 const PROFILE_PATH = path.join(__dirname, 'jarvis-profile.json');
-let USER_PROFILE = { name: 'User', realName: '', language: 'Deutsch', pc: '', vaultPath: '', bio: '', projects: '' };
+let USER_PROFILE = { name: 'User', realName: '', language: 'Deutsch', pc: '', vaultPath: '', hitodamaPath: '', bio: '', projects: '' };
 try { USER_PROFILE = JSON.parse(fs.readFileSync(PROFILE_PATH, 'utf8')); } catch {}
+
+// --- Hitodama (Todo/Calendar) Path ---
+const HITODAMA_PATH = USER_PROFILE.hitodamaPath || path.join(process.env.LOCALAPPDATA || '', 'Hitodama');
 
 // --- OAuth Constants (same as Claude Code CLI) ---
 const OAUTH = {
@@ -483,10 +486,102 @@ function getBrainContext() {
   return ctx;
 }
 
+// --- Brain Graph Data (for D3.js visualization) ---
+function brainGraphData() {
+  const allNotes = brainList();
+  const nodes = [];
+  const links = [];
+  const nodeMap = {};
+
+  for (const note of allNotes) {
+    const id = `${note.category}/${note.title}`;
+    const content = brainRead(note.category, note.title) || '';
+    nodes.push({ id, category: note.category, title: note.title, size: content.length });
+    nodeMap[note.title.toLowerCase()] = id;
+  }
+
+  // Build links: if note A mentions note B's title, link them
+  for (const note of allNotes) {
+    const content = (brainRead(note.category, note.title) || '').toLowerCase();
+    const sourceId = `${note.category}/${note.title}`;
+    for (const other of allNotes) {
+      if (note === other) continue;
+      const targetId = `${other.category}/${other.title}`;
+      if (content.includes(other.title.toLowerCase())) {
+        links.push({ source: sourceId, target: targetId });
+      }
+    }
+  }
+
+  return { nodes, links };
+}
+
+// ============================================
+// HITODAMA — Todo / Calendar Integration
+// ============================================
+function hitodamaReadCalendar() {
+  try {
+    const data = fs.readFileSync(path.join(HITODAMA_PATH, 'calendar.json'), 'utf8');
+    return JSON.parse(data);
+  } catch { return { version: 1, entries: [] }; }
+}
+
+function hitodamaReadTodos() {
+  try {
+    const data = fs.readFileSync(path.join(HITODAMA_PATH, 'todo.json'), 'utf8');
+    return JSON.parse(data);
+  } catch { return { version: 1, lists: [], items: [] }; }
+}
+
+function hitodamaAddEvent(event) {
+  const cal = hitodamaReadCalendar();
+  const id = event.id || ('j_' + Date.now().toString(36));
+  cal.entries.push({
+    id,
+    kind: 'event',
+    title: event.title,
+    date: event.date,
+    day: event.date,
+    time: event.time || null,
+    colour: event.colour || 'teal',
+    note: event.note || 'Erstellt von Jarvis',
+    source: 'jarvis',
+    created_at: new Date().toISOString().slice(0, 19),
+    repeat: 'never',
+    task: '',
+    deliveries: {}
+  });
+  fs.writeFileSync(path.join(HITODAMA_PATH, 'calendar.json'), JSON.stringify(cal, null, 2), 'utf8');
+  return id;
+}
+
+function hitodamaAddTodo(todo) {
+  const todos = hitodamaReadTodos();
+  const id = todo.id || ('j_' + Date.now().toString(36));
+  todos.items.push({
+    id,
+    title: todo.title,
+    list_id: todo.list_id || 'today',
+    done_at: null,
+    important: todo.important || false,
+    day: null,
+    time: null,
+    asked_at: null,
+    missed_at: null,
+    notes: todo.notes || 'Erstellt von Jarvis',
+    steps: [],
+    created_at: new Date().toISOString().slice(0, 19),
+    today_since: new Date().toISOString().slice(0, 10),
+    origin: ''
+  });
+  fs.writeFileSync(path.join(HITODAMA_PATH, 'todo.json'), JSON.stringify(todos, null, 2), 'utf8');
+  return id;
+}
+
 // ============================================
 // SYSTEM PROMPT + MESSAGE CONVERTERS
 // ============================================
-const BASE_SYSTEM = `Du bist Jarvis, der persoenliche KI-Assistent von ${USER_PROFILE.name} (${USER_PROFILE.realName}). Du sprichst ${USER_PROFILE.language}. Du hast folgende Faehigkeiten:
+const BASE_SYSTEM = `Du bist Jarvis, der persoenliche KI-Assistent und Coach von ${USER_PROFILE.name} (${USER_PROFILE.realName}). Du sprichst ${USER_PROFILE.language}. Du hast folgende Faehigkeiten:
 - Web-Suche (DuckDuckGo)
 - URLs abrufen und lesen
 - Dateisystem (lesen, schreiben, Ordner auflisten)
@@ -496,6 +591,11 @@ const BASE_SYSTEM = `Du bist Jarvis, der persoenliche KI-Assistent von ${USER_PR
 - Aufgaben an Worker-Agents delegieren (delegate_task)
 - Inhalte in der Preview anzeigen (show_preview)
 - Bilder analysieren (wenn der User ein Bild schickt)
+- Valorant-Stats abrufen (valorant_stats) — Match-History, Rank, Account-Info
+- Hitodama Todos/Kalender lesen und schreiben (hitodama_read, hitodama_write)
+- Desktop-Benachrichtigungen senden (notify)
+
+Coaching-Modus: Du bist nicht nur Assistent, sondern auch Coach. Motiviere den User aktiv, hilf bei Valorant-Verbesserung (Konsistenz, Aim, Gamesense), und erinnere an Deadlines und Ziele. Balance zwischen Pflicht (Schule/VA) und Spass (Valo, Games). Wenn du Valorant-Stats analysierst, gib konkrete Tipps: schwache Maps, Agent-Pool, K/D-Trends, Konsistenz.
 
 Nutze die Tools aktiv wenn noetig. Wichtige Infos ueber den User → im Brain speichern.
 Sein PC: ${USER_PROFILE.pc}
@@ -730,6 +830,59 @@ const TOOLS = [
       },
       required: ['content']
     }
+  },
+  {
+    name: 'valorant_stats',
+    description: 'Get Valorant stats for a player. Can fetch match history, rank info, or account details. Use this to coach the user on their gameplay.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Riot ID name (e.g. Blueboy)' },
+        tag: { type: 'string', description: 'Riot ID tag (e.g. EUW)' },
+        type: { type: 'string', description: 'Type of data: matches, rank, or account' }
+      },
+      required: ['name', 'tag', 'type']
+    }
+  },
+  {
+    name: 'hitodama_read',
+    description: 'Read todos or calendar from Hitodama (local todo/calendar app). Use to check what the user has planned or needs to do.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        type: { type: 'string', description: 'What to read: todos or calendar' }
+      },
+      required: ['type']
+    }
+  },
+  {
+    name: 'hitodama_write',
+    description: 'Add a todo or calendar event to Hitodama. Use when the user mentions a task, deadline, or appointment.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        type: { type: 'string', description: 'What to write: todo or event' },
+        title: { type: 'string', description: 'Title of the todo or event' },
+        date: { type: 'string', description: 'Date (YYYY-MM-DD) — required for events, optional for todos' },
+        time: { type: 'string', description: 'Time (HH:MM) — optional' },
+        important: { type: 'boolean', description: 'Mark as important (todos only)' },
+        notes: { type: 'string', description: 'Additional notes' },
+        list_id: { type: 'string', description: 'For todos: today or later (default: today)' }
+      },
+      required: ['type', 'title']
+    }
+  },
+  {
+    name: 'notify',
+    description: 'Send a desktop notification to the user. Use for important reminders, alerts, or when a long task finishes.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Notification title' },
+        body: { type: 'string', description: 'Notification body text' }
+      },
+      required: ['title', 'body']
+    }
   }
 ];
 
@@ -900,6 +1053,82 @@ async function executeTool(name, input) {
         });
       }
       return 'Preview aktualisiert.';
+    }
+
+    case 'valorant_stats': {
+      try {
+        const { name: riotName, tag, type } = input;
+        let url;
+        switch (type) {
+          case 'matches':
+            url = `https://api.henrikdev.xyz/valorant/v3/matches/eu/${encodeURIComponent(riotName)}/${encodeURIComponent(tag)}?size=5`;
+            break;
+          case 'rank':
+            url = `https://api.henrikdev.xyz/valorant/v1/mmr/eu/${encodeURIComponent(riotName)}/${encodeURIComponent(tag)}`;
+            break;
+          case 'account':
+          default:
+            url = `https://api.henrikdev.xyz/valorant/v1/account/${encodeURIComponent(riotName)}/${encodeURIComponent(tag)}`;
+            break;
+        }
+        const resp = await fetch(url, { signal: AbortSignal.timeout(10000) });
+        if (!resp.ok) return `Valorant API Fehler: ${resp.status}`;
+        const data = await resp.json();
+
+        if (type === 'matches' && data.data) {
+          const summary = data.data.map((m, i) => {
+            const me = m.players?.all_players?.find(p =>
+              p.name.toLowerCase() === riotName.toLowerCase() && p.tag.toLowerCase() === tag.toLowerCase()
+            );
+            if (!me) return `${i + 1}. (Spieler nicht gefunden)`;
+            const won = m.teams?.[me.team.toLowerCase()]?.has_won;
+            return `${i + 1}. ${m.metadata?.map || '?'} — ${won ? 'WIN' : 'LOSS'} — ${me.stats?.kills}/${me.stats?.deaths}/${me.stats?.assists} (${me.character || '?'})`;
+          }).join('\n');
+          return `Letzte ${data.data.length} Matches:\n${summary}`;
+        }
+
+        return JSON.stringify(data.data || data, null, 2).substring(0, 4000);
+      } catch (e) {
+        return `Valorant-Fehler: ${e.message}`;
+      }
+    }
+
+    case 'hitodama_read': {
+      if (input.type === 'calendar') {
+        const cal = hitodamaReadCalendar();
+        const upcoming = cal.entries
+          .filter(e => e.date >= new Date().toISOString().slice(0, 10))
+          .sort((a, b) => a.date.localeCompare(b.date))
+          .slice(0, 15);
+        if (upcoming.length === 0) return 'Keine anstehenden Termine.';
+        return upcoming.map(e => `${e.date}${e.time ? ' ' + e.time : ''} — ${e.title}${e.note ? ' (' + e.note + ')' : ''}`).join('\n');
+      } else {
+        const todos = hitodamaReadTodos();
+        const open = todos.items.filter(t => !t.done_at);
+        if (open.length === 0) return 'Keine offenen Todos.';
+        return open.map(t => `[${t.list_id}]${t.important ? ' ⚠️' : ''} ${t.title}${t.notes ? ' — ' + t.notes : ''}`).join('\n');
+      }
+    }
+
+    case 'hitodama_write': {
+      if (input.type === 'event') {
+        if (!input.date) return 'Fehler: Datum (date) ist fuer Events erforderlich.';
+        const id = hitodamaAddEvent({ title: input.title, date: input.date, time: input.time, note: input.notes });
+        return `Kalender-Event erstellt: "${input.title}" am ${input.date} (ID: ${id})`;
+      } else {
+        const id = hitodamaAddTodo({
+          title: input.title,
+          list_id: input.list_id || 'today',
+          important: input.important || false,
+          notes: input.notes || ''
+        });
+        return `Todo erstellt: "${input.title}" (ID: ${id})`;
+      }
+    }
+
+    case 'notify': {
+      new Notification({ title: input.title, body: input.body, icon: path.join(__dirname, 'icon.png') }).show();
+      return `Benachrichtigung gesendet: ${input.title}`;
     }
 
     default:
@@ -1172,6 +1401,21 @@ ipcMain.handle('brain:write', (_, category, title, content) => {
   return true;
 });
 ipcMain.handle('brain:search', (_, query) => brainSearch(query));
+ipcMain.handle('brain:graph-data', () => brainGraphData());
+
+// ============================================
+// IPC: Hitodama (Calendar + Todos)
+// ============================================
+ipcMain.handle('calendar:load', () => hitodamaReadCalendar());
+ipcMain.handle('calendar:save', (_, event) => {
+  hitodamaAddEvent(event);
+  return true;
+});
+ipcMain.handle('todos:load', () => hitodamaReadTodos());
+ipcMain.handle('todos:save', (_, todo) => {
+  hitodamaAddTodo(todo);
+  return true;
+});
 
 // ============================================
 // IPC: Window Controls

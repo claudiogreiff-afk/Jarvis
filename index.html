@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Jarvis</title>
   <link rel="stylesheet" href="style.css">
+  <script src="https://d3js.org/d3.v7.min.js"></script>
 </head>
 <body>
   <!-- Custom Titlebar -->
@@ -12,7 +13,7 @@
     <div id="titlebar-drag">
       <span id="titlebar-icon">J</span>
       <span>Jarvis</span>
-      <span id="titlebar-version">v2.0</span>
+      <span id="titlebar-version">v2.5</span>
     </div>
     <div id="titlebar-buttons">
       <button onclick="jarvis.minimize()" class="tb-btn">&#x2013;</button>
@@ -58,6 +59,8 @@
       <div id="sidebar-tools">
         <button class="sidebar-tool-btn" onclick="toggleBrain()" title="Brain (Wissensbasis)">🧠 Brain</button>
         <button class="sidebar-tool-btn" onclick="togglePreview()" title="Preview Panel">👁 Preview</button>
+        <button class="sidebar-tool-btn" onclick="toggleCalendar()" title="Kalender">📅</button>
+        <button class="sidebar-tool-btn" onclick="toggleGraph()" title="Brain Graph">🕸</button>
       </div>
 
       <div id="chat-history"></div>
@@ -70,9 +73,9 @@
       <div id="messages">
         <div class="message assistant">
           <div class="msg-content">
-            <strong>Jarvis v2.0</strong> — Agentic Workspace<br><br>
-            Hallo! Ich bin <strong>Jarvis</strong>, dein persoenlicher KI-Assistent.<br>
-            🧠 Brain-Wissensbasis · 🤖 Worker-Agents · 🖼 Bild-Analyse · 🌐 Multi-Modell<br><br>
+            <strong>Jarvis v2.5</strong> — Agentic Workspace<br><br>
+            Hallo! Ich bin <strong>Jarvis</strong>, dein persoenlicher KI-Assistent & Coach.<br>
+            🧠 Brain · 🗣 Stimme · 📅 Kalender · 🕸 Graph · 🎮 Valorant Coach · 🤖 Agents<br><br>
             Was kann ich fuer dich tun?
           </div>
         </div>
@@ -119,6 +122,29 @@
           <button onclick="closeBrainNote()" class="brain-back">← Zurueck</button>
           <div id="brain-note-content"></div>
         </div>
+      </div>
+    </aside>
+
+    <!-- Calendar Panel (toggleable) -->
+    <aside id="calendar-panel" class="hidden">
+      <div id="calendar-header">
+        <span>📅 Kalender</span>
+        <button onclick="toggleCalendar()" class="panel-close">✕</button>
+      </div>
+      <div id="calendar-content">
+        <div id="calendar-grid"></div>
+        <div id="calendar-events"></div>
+      </div>
+    </aside>
+
+    <!-- Brain Graph Panel (toggleable) -->
+    <aside id="graph-panel" class="hidden">
+      <div id="graph-header">
+        <span>🕸 Brain Graph</span>
+        <button onclick="toggleGraph()" class="panel-close">✕</button>
+      </div>
+      <div id="graph-content">
+        <svg id="graph-svg"></svg>
       </div>
     </aside>
 

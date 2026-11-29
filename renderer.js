@@ -507,6 +507,7 @@ function toggleSettings() {
     document.getElementById('set-youtube-key').value = config.youtubeKey || '';
     document.getElementById('set-ollama-host').value = config.ollamaHost || 'http://localhost:11434';
     document.getElementById('set-ollama-models').value = config.ollamaModels || 'qwen3.5:4b';
+    document.getElementById('set-autostart').checked = !!config.autostart;
     updateOAuthUI();
   }
 
@@ -522,6 +523,7 @@ async function saveSettings() {
   config.youtubeKey = document.getElementById('set-youtube-key').value.trim();
   config.ollamaHost = document.getElementById('set-ollama-host').value.trim();
   config.ollamaModels = document.getElementById('set-ollama-models').value.trim();
+  config.autostart = document.getElementById('set-autostart').checked;
 
   await jarvis.saveConfig(config);
   rebuildOllamaOptions();

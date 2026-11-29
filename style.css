@@ -692,6 +692,20 @@ html, body {
   margin: 4px 0;
 }
 
+.checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.checkbox-label input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent, #7c3aed);
+  cursor: pointer;
+}
+
 .btn-oauth-login {
   flex: 1;
   padding: 8px;

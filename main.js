@@ -275,9 +275,15 @@ function loadConfig() {
       grokKey: '',
       ollamaHost: 'http://localhost:11434',
       activeModel: 'claude:claude-sonnet-4-6',
-      ollamaModels: 'qwen3.5:4b'
+      ollamaModels: 'qwen3.5:4b',
+      autostart: false
     };
   }
+}
+
+// --- Autostart ---
+function applyAutostart(enabled) {
+  app.setLoginItemSettings({ openAtLogin: !!enabled });
 }
 
 function saveConfig(cfg) {
@@ -353,6 +359,7 @@ function stopOllama() {
 app.whenReady().then(async () => {
   await startOllama();
   initBrain();
+  applyAutostart(loadConfig().autostart);
   createWindow();
 });
 app.on('window-all-closed', () => {
@@ -1733,7 +1740,11 @@ ipcMain.handle('fs:list', (_, dirPath) => {
 // IPC: Config & Memory
 // ============================================
 ipcMain.handle('config:load', () => loadConfig());
-ipcMain.handle('config:save', (_, cfg) => { saveConfig(cfg); return true; });
+ipcMain.handle('config:save', (_, cfg) => {
+  saveConfig(cfg);
+  applyAutostart(cfg.autostart);
+  return true;
+});
 ipcMain.handle('memory:load', () => loadMemory());
 ipcMain.handle('memory:save-chat', (_, title, messages) => {
   saveConversation(title, messages);
